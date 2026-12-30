@@ -43,14 +43,16 @@ export async function driveSync(payload: Row) {
 }
 
 /** The model looks at new photos in small batches, within a daily limit. */
-export async function describeMedia() {
+export async function describeMedia(p: Row = {}) {
+  // photos were added in this run: refresh the proposals once everything is described
+  const finish = async () => { if (p.fresh) await enqueue("suggest_media"); };
   const conf = await setting("media");
   const since = new Date(); since.setUTCHours(0, 0, 0, 0);
   const { count } = await db.from("ai_usage").select("id", { count: "exact", head: true }).eq("task", "vision").gte("created_at", since.toISOString());
   const left = (conf.describe_per_day ?? 300) - (count ?? 0);
-  if (left <= 0) return;
+  if (left <= 0) return finish();
   const list = must(await db.from("media_assets").select("*").is("quality", null).eq("hidden", false).order("kind").order("created_at", { ascending: false }).limit(Math.min(12, left))) as Row[];
-  if (!list.length) return;
+  if (!list.length) return finish();
   let ok = 0;
   await pool(list, 4, async (m) => {
     try {
@@ -64,11 +66,11 @@ export async function describeMedia() {
       }
       const thumb_url = m.drive_id ? await put(`thumbs/${m.id}.jpg`, bytes, "image/jpeg") : m.thumb_url;
       const d = await askJson("vision", "Opisujesz zdjęcia do biblioteki marketingowej akademii jazdy sportowej. Odpowiadasz wyłącznie obiektem JSON, po polsku.", [
-        { type: "text", text: `Plik: ${m.name}, folder: ${m.folder}${m.kind === "video" ? " (kadr z wideo)" : ""}. Zwróć JSON {"description":"co widać: auto (marka i model tylko, gdy pewne), kolor, miejsce, ludzie, pora roku, kadr; 1 do 2 zdań","tags":["5 do 10 krótkich tagów małymi literami"],"quality":0-100}. quality: ostrość, światło, kompozycja, przydatność do publikacji marki premium.` },
+        { type: "text", text: `Plik: ${m.name}, folder: ${m.folder}${m.kind === "video" ? " (kadr z wideo)" : ""}. Zwróć JSON {"description":"co widać: auto (marka i model tylko, gdy pewne), kolor, miejsce, ludzie, pora roku, kadr; 1 do 2 zdań","tags":["5 do 10 krótkich tagów małymi literami"],"quality":0-100}. quality: ostrość, światło, kompozycja, przydatność do publikacji marki premium. Dodaj też "focus":[x,y]: środek głównego obiektu (auta lub twarzy) jako ułamki szerokości i wysokości od lewego górnego rogu, np. [0.62,0.55].` },
         { type: "image", url: dataUrl(bytes, "image/jpeg") },
       ], { maxTokens: 2500, timeout: 60_000 });
       const tags = (Array.isArray(d.tags) ? d.tags : []).map((t: unknown) => String(t).toLowerCase().trim()).filter(Boolean).slice(0, 12);
-      must(await db.from("media_assets").update({ thumb_url, description: String(d.description || m.name).slice(0, 600), tags, quality: Math.max(0, Math.min(100, Math.round(Number(d.quality)) || 50)) }).eq("id", m.id).select("id"));
+      must(await db.from("media_assets").update({ thumb_url, description: String(d.description || m.name).slice(0, 600), tags, focus: Array.isArray(d.focus) && d.focus.length === 2 && d.focus.every((n: unknown) => Number(n) >= 0 && Number(n) <= 1) ? d.focus.map(Number) : null, quality: Math.max(0, Math.min(100, Math.round(Number(d.quality)) || 50)) }).eq("id", m.id).select("id"));
       ok++;
     } catch (e) {
       // a broken file is skipped for good, an account problem stops the job
@@ -77,7 +79,7 @@ export async function describeMedia() {
       else console.error("describe", m.id, e);
     }
   });
-  if (ok) await enqueue("describe_media");
+  if (ok) await enqueue("describe_media", { fresh: true }); else await finish();
 }
 
 /** Copy a Drive file to public storage: Meta downloads media by address. */

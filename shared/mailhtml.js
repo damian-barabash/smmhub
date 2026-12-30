@@ -87,6 +87,7 @@ export function parseMail(html) {
       const at = n.open.search(new RegExp(`\\s${name}\\s*=\\s*["']`, 'i'))
       const q = n.start + at + n.open.slice(at).search(/["']/) + 1
       add(type, q, q + v.length)
+      if (type === 'image') { const px = (k) => +(attr(n.open, k) || '').match(/^\d+$/)?.[0] || null; Object.assign(slots.at(-1), { width: px('width'), height: px('height'), alt: decode(attr(n.open, 'alt') ?? '') }) }
     }
     const visit = (n) => {
       if (RAW.has(n.tag)) return
@@ -109,6 +110,21 @@ export function parseMail(html) {
     return { id, start: row.start, end: row.end, slots, label: text.slice(0, 60) || (hasImg ? 'Obraz' : 'Odstęp / linia'), kind: text ? 'text' : hasImg ? 'image' : 'spacer' }
   })
   return { blocks, preheader }
+}
+const decode = (s) => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+/** Pictures of the mail: {id, value, src (decoded address), width, height, alt}. */
+export const imagesOf = (html) => parseMail(html).blocks.flatMap((b) => b.slots).filter((s) => s.type === 'image').map((s) => ({ ...s, src: decode(s.value) }))
+/** Changes the address and the description of one picture, nothing else in its tag. */
+export function setImage(html, id, { src, alt }) {
+  const s = imagesOf(html).find((x) => x.id === id), url = src === undefined ? s?.value : safeUrl(src)
+  if (!s || !url) return html
+  const from = html.lastIndexOf('<img', s.start), to = html.indexOf('>', s.end)
+  let tail = html.slice(s.end, to), head = html.slice(from, s.start)
+  if (alt !== undefined) {
+    const put = (t) => t.replace(/(\salt\s*=\s*)("[^"]*"|'[^']*')/i, (_, a) => `${a}"${String(alt).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}"`)
+    head = put(head); tail = put(tail)
+  }
+  return html.slice(0, from) + head + url + tail + html.slice(to)
 }
 const slot = (id, type, html, start, end) => ({ id, type, start, end, value: html.slice(start, end) })
 

@@ -16,8 +16,8 @@ export default function Login() {
   }
   const msg = err || problem
   return <div className="login">
-    <motion.div className="login-logo" layoutId="brand" transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}><Logo intro /></motion.div>
-    <motion.form onSubmit={go} className="login-form" initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1.25, duration: 0.8, ease: [0.16, 1, 0.3, 1] }}>
+    <div className="login-logo"><Logo /></div>
+    <motion.form onSubmit={go} className="login-form" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1, duration: 0.4, ease: [0.16, 1, 0.3, 1] }}>
       <h1>Zaloguj się</h1>
       <Field label="Login"><input value={u} onChange={(e) => setU(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck="false" required /></Field>
       <Field label="Hasło"><span className="with-btn"><input type={show ? 'text' : 'password'} value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password" required />

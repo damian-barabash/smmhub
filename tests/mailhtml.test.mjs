@@ -43,3 +43,10 @@ test('block operations', () => {
   assert.match(M.replaceBlock(src, 'b5', '<tr><td>NOWY</td></tr>'), /NOWY/)
   assert.equal((M.markBlocks(src).match(/data-block=/g) || []).length, n)
 })
+test('pictures: size and description are read, one tag is changed', () => {
+  const imgs = M.imagesOf(src), hero = imgs[0]
+  assert.equal(hero.id, 'b1.1'); assert.equal(hero.width, 600); assert.match(hero.alt, /Sport Driving/)
+  const out = M.setImage(src, 'b1.1', { src: 'https://x.pl/a.jpg?a=1&b=2', alt: 'Auto "na" lodzie' })
+  assert.match(out, /src="https:\/\/x\.pl\/a\.jpg\?a=1&amp;b=2"/); assert.match(out, /alt="Auto &quot;na&quot; lodzie"/)
+  assert.equal(M.imagesOf(out).length, imgs.length); assert.equal(M.setImage(out, 'b1.1', { src: hero.value, alt: hero.alt }), src)
+})

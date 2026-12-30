@@ -7,9 +7,9 @@ import { api, run, sb } from '../lib/supabase.js'
 import { noDash } from '../../shared/text.js'
 import * as M from '../../shared/mailhtml.js'
 import { Icon } from '../components/Icon.jsx'
-import { Act, Area, Btn, Confirm, Empty, Failed, Field, Prompt, Sheet, Skeleton, Status } from '../components/ui.jsx'
+import { Act, Area, Btn, Confirm, Empty, Failed, Field, Prompt, Skeleton, Status } from '../components/ui.jsx'
 import { Comments, History, locked, Notes, When } from '../components/ItemSheet.jsx'
-import { Library } from '../components/Library.jsx'
+import { MailImage } from '../components/MailImage.jsx'
 
 export default function MailEdit({ kind }) {
   const { id } = useParams(), table = kind === 'item' ? 'items' : 'templates'
@@ -22,8 +22,8 @@ export default function MailEdit({ kind }) {
 const toText = (h) => h.replace(/\s*\n\s*/g, ' ')
 
 function Studio({ row, table, isItem, reload }) {
-  const { isAdmin, attempt, brandId } = useApp(), go = useNavigate(), ro = !isAdmin || (isItem && locked(row))
-  const [html, setHtml] = useState(row.html), [undo, setUndo] = useState([]), [meta, setMeta] = useState({}), [sel, setSel] = useState(null), [phone, setPhone] = useState(false), [offer, setOffer] = useState(null), [img, setImg] = useState(null)
+  const { isAdmin, attempt, brandId, toast } = useApp(), go = useNavigate(), ro = !isAdmin || (isItem && locked(row))
+  const [html, setHtml] = useState(row.html), [undo, setUndo] = useState([]), [meta, setMeta] = useState({}), [sel, setSel] = useState(null), [phone, setPhone] = useState(false), [offer, setOffer] = useState(null)
   const base = useRef(row.html)
   // the row changed elsewhere (AI finished, a colleague saved): take it, unless there are unsaved edits here
   useEffect(() => { if (html === base.current) setHtml(row.html); base.current = row.html }, [row.html])
@@ -35,8 +35,11 @@ function Studio({ row, table, isItem, reload }) {
   const save = async (patch, ok) => { const r = await attempt(async () => { const x = await run(sb.from(table).update(patch).eq('id', row.id).select('id')); if (!x.length) throw new Error('Nie zapisano: brak uprawnień.') }, ok); if (r) await reload(); return r }
   const saveAll = async () => {
     let h = html; if (isItem && ('preheader' in meta || 'subject' in meta)) h = M.applySlots(h, { pre: M.cleanInline(v.preheader) }, { subject: v.subject })
+    let lost = []
+    if (M.imagesOf(h).some((i) => !i.src.includes('/object/public/media/mail/'))) await attempt(async () => { const r = await api('mail.host', { html: h }); h = r.html; lost = r.failed }) // pictures from other servers get a copy here
     h = noDash(h) // the database does the same; without this the page would look unsaved
     if (await save({ ...Object.fromEntries(dirtyMeta.map((k) => [k, noDash(meta[k])])), html: h }, 'Zapisano.')) { setHtml(h); base.current = h; setMeta({}); setUndo([]) }
+    if (lost.length) toast(`Nie udało się skopiować obrazu: ${lost[0]}`, 'error')
   }
   const panel = useRef(null) // on phones the fields sit above the preview
   useEffect(() => { if (sel && window.innerWidth <= 1000) panel.current.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, [sel])
@@ -54,15 +57,15 @@ function Studio({ row, table, isItem, reload }) {
       <div className="panel" ref={panel}>
         {isItem && row.error && <p className="note bad"><Icon name="danger" />{row.error}</p>}
         <AnimatePresence mode="wait">
-          {offer ? <motion.div key="o" className="stack" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}><h2>Propozycja AI</h2><p className="mute">Podgląd pokazuje zmieniony blok. Zostawiasz?</p>{offer.notes.map((n) => <p key={n} className="note bad"><Icon name="danger" />{n}</p>)}<div className="acts"><Btn kind="main" icon="done" onClick={() => { change(offer.html); setOffer(null) }}>Zostaw</Btn><Btn icon="close" onClick={() => setOffer(null)}>Odrzuć</Btn></div></motion.div>
-          : block ? <motion.div key={'b'} className="stack" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
+          {offer ? <motion.div key="o" className="stack" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}><h2>Propozycja AI</h2><p className="mute">Podgląd pokazuje zmieniony blok. Zostawiasz?</p>{offer.notes.map((n) => <p key={n} className="note bad"><Icon name="danger" />{n}</p>)}<div className="acts"><Btn kind="main" icon="done" onClick={() => { change(offer.html); setOffer(null) }}>Zostaw</Btn><Btn icon="close" onClick={() => setOffer(null)}>Odrzuć</Btn></div></motion.div>
+          : block ? <motion.div key={'b'} className="stack" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
             <div className="card-h"><h2>Blok {parsed.blocks.indexOf(block) + 1} z {parsed.blocks.length}</h2><Btn icon="close" aria-label="Odznacz blok" onClick={() => setSel(null)} /></div>
             {!ro && <Prompt placeholder="Co zmienić w tym bloku?" ideas={['Skróć', 'Mocniejszy nagłówek', 'Inne kolory']} onSend={async (t) => { const r = await attempt(() => api('mail.block', { brand_id: row.brand_id ?? brandId, html, block: sel, instruction: t })); if (r) setOffer(r); return !!r }} />}
             {!ro && <div className="acts"><Btn icon="up" aria-label="Przesuń w górę" disabled={block === parsed.blocks[0]} onClick={() => { change(M.moveBlock(html, sel, -1)); setSel(`b${+sel.slice(1) - 1}`) }} /><Btn icon="down" aria-label="Przesuń w dół" disabled={block === parsed.blocks.at(-1)} onClick={() => { change(M.moveBlock(html, sel, 1)); setSel(`b${+sel.slice(1) + 1}`) }} /><Btn icon="copy" onClick={() => change(M.duplicateBlock(html, sel))}>Powiel</Btn><Btn icon="trash" onClick={() => { change(M.removeBlock(html, sel)); setSel(null) }}>Usuń</Btn></div>}
-            {block.slots.map((s) => <Field key={`${sel}-${s.id}`} label={{ text: 'Tekst', link: 'Link', image: 'Obraz' }[s.type]}>{s.type === 'text' ? <SlotText value={toText(s.value)} ro={ro} onDone={(x) => set(s.id, x)} /> : <span className="with-btn"><SlotUrl value={s.value.replace(/&amp;/g, '&')} ro={ro} onDone={(x) => attempt(async () => { if (!M.safeUrl(x)) throw new Error('Adres musi zaczynać się od https://, mailto: lub tel:'); set(s.id, x) })} />{s.type === 'image' && !ro && <Btn icon="gallery" aria-label="Wybierz z biblioteki" onClick={() => setImg(s.id)} />}</span>}</Field>)}
+            {block.slots.map((s) => s.type === 'image' ? <MailImage key={`${sel}-${s.id}`} slot={{ ...s, src: s.value.replace(/&amp;/g, '&') }} ro={ro} onDone={(p) => change(M.setImage(html, s.id, p))} /> : <Field key={`${sel}-${s.id}`} label={{ text: 'Tekst', link: 'Link' }[s.type]}>{s.type === 'text' ? <SlotText value={toText(s.value)} ro={ro} onDone={(x) => set(s.id, x)} /> : <span className="with-btn"><SlotUrl value={s.value.replace(/&amp;/g, '&')} ro={ro} onDone={(x) => attempt(async () => { if (!M.safeUrl(x)) throw new Error('Adres musi zaczynać się od https://, mailto: lub tel:'); set(s.id, x) })} /></span>}</Field>)}
             {!block.slots.length && <p className="mute">Ten blok to odstęp lub linia.</p>}
           </motion.div>
-          : <motion.div key="m" className="stack" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
+          : <motion.div key="m" className="stack" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
             {html && <p className="note"><Icon name="pen" />Kliknij fragment podglądu, żeby go zmienić ręcznie lub poleceniem.</p>}
             {isItem ? <><Field label="Temat maila" hint={`${v.subject.length} znaków, najlepiej do 60`}><Area min={1} value={v.subject} readOnly={ro} onChange={(subject) => setMeta({ ...meta, subject })} /></Field><Field label="Preheader"><Area min={1} value={v.preheader} readOnly={ro} onChange={(preheader) => setMeta({ ...meta, preheader })} /></Field><Field label="Odbiorcy"><input value={v.segment} readOnly={ro} onChange={(e) => setMeta({ ...meta, segment: e.target.value })} /></Field>
               <When item={row} ro={ro} save={save} /><Notes item={row} ro={ro} save={save} />
@@ -78,7 +81,6 @@ function Studio({ row, table, isItem, reload }) {
           {!dirty && (isItem ? !locked(row) : !row.is_default) && <Confirm icon="trash" ask="Usunąć?" onClick={async () => { if (await attempt(() => run(isItem ? sb.from('items').delete().eq('id', row.id) : sb.from('templates').update({ archived: true }).eq('id', row.id)), 'Usunięto.')) go(isItem ? '/mailingi' : '/szablony') }}>Usuń</Confirm>}</div>
           {isItem && !dirty && row.confirm_notes.length > 0 && ['draft', 'review'].includes(row.status) && <p className="hint">Odhacz punkty do sprawdzenia, żeby zaakceptować.</p>}</div>}
       </div></div>
-    <Sheet open={!!img} onClose={() => setImg(null)} title="Obraz do mailingu" wide>{img && <Library onPick={(m) => attempt(async () => { const p = await api('media.public', { id: m.id }); if (p.kind !== 'image') throw new Error('W mailu może być tylko obraz.'); set(img, p.public_url); setImg(null) })} />}</Sheet>
   </>
 }
 /** Text of a slot with its bold and coloured parts, edited as people see it. Only what cleanInline allows gets back into the mail. */

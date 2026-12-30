@@ -11,7 +11,7 @@ import { Feed } from '../components/Shell.jsx'
 import { ItemSheet } from '../components/ItemSheet.jsx'
 import { PlanSheet } from '../components/PlanSheet.jsx'
 
-const rise = { hidden: { opacity: 0, y: 18 }, show: { opacity: 1, y: 0, transition: { duration: 0.5, ease: [0.16, 1, 0.3, 1] } } }
+const rise = { hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0, transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] } } }
 const Card = ({ className = '', ...p }) => <motion.section variants={rise} className={`card ${className}`} {...p} />
 
 function Donut({ parts, total }) {
@@ -47,7 +47,7 @@ export default function Home() {
   const target = [1, 2, 3].map((n) => shiftMonth(month, n)).find((m) => !all.some((i) => i.day.startsWith(m.slice(0, 7)))) // first month nobody has planned yet
   return <>
     <h1>Dzień dobry, {me.display_name || me.username}</h1>
-    <motion.div className="home" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.055 } } }}>
+    <motion.div className="home" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.03 } } }}>
       <div className="home-main">
         <div className="kpis">
           <Card><span>Do akceptacji</span><b className="num">{waiting.length}</b><small>{waiting.length ? `najbliższa ${fDate(waiting[0].scheduled_at)}` : 'wszystko sprawdzone'}</small></Card>
@@ -56,7 +56,7 @@ export default function Home() {
         </div>
         <Card className="hi month"><h2>{monthName(focus)}</h2>{set.length ? <div className="month-b"><Donut parts={parts} total={set.length} /><ul className="legend">{parts.map((p) => <li key={p.k}><i style={{ background: p.c }} />{p.t}<b>{p.n}</b></li>)}</ul></div> : <p className="mute">Na ten miesiąc nie ma jeszcze żadnych pozycji.</p>}</Card>
         <Card className="lined"><div className="card-h"><h2>Najbliższe publikacje</h2><Btn icon="calendar" onClick={() => go('/kalendarz')}>Kalendarz</Btn></div>
-          {soon.length ? <ul className="rows">{soon.map((i) => <motion.li layout key={i.id}><button onClick={() => i.kind === 'mailing' ? go(`/mailingi/${i.id}`) : setOpen(i.id)}><span className="when"><b>{fDate(i.scheduled_at)}</b>{fTime(i.scheduled_at)}</span><span className="ch">{i.channels.map((c) => <Icon key={c} name={c} size={18} />)}</span><span className="t">{i.title}</span><Status value={i.status} /></button></motion.li>)}</ul> : <p className="mute">Brak zaplanowanych pozycji. Ułóż plan miesiąca, a pojawią się tutaj.</p>}</Card>
+          {soon.length ? <ul className="rows">{soon.map((i) => <motion.li layout="position" key={i.id}><button onClick={() => i.kind === 'mailing' ? go(`/mailingi/${i.id}`) : setOpen(i.id)}><span className="when"><b>{fDate(i.scheduled_at)}</b>{fTime(i.scheduled_at)}</span><span className="ch">{i.channels.map((c) => <Icon key={c} name={c} size={18} />)}</span><span className="t">{i.title}</span><Status value={i.status} /></button></motion.li>)}</ul> : <p className="mute">Brak zaplanowanych pozycji. Ułóż plan miesiąca, a pojawią się tutaj.</p>}</Card>
       </div>
       <div className="home-side">
         {isAdmin && target && <Card className="accent"><h2>{monthName(target)}</h2><p>AI rozpisze tematy, teksty i mailingi na cały miesiąc według strategii, oferty i świąt. Ty akceptujesz.</p><Btn kind="light" icon="magic" onClick={() => setPlan(target)}>Ułóż plan</Btn></Card>}

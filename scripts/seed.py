@@ -45,8 +45,8 @@ S = {'ai': {'provider': 'deepseek'},
 run("insert into public.settings (key,value) values " + ','.join(f"({q(k)},{q(json.dumps(v, ensure_ascii=False))}::jsonb)" for k, v in S.items()) + ' on conflict (key) do nothing')
 IG = ['instagram', 'facebook']
 L = [('Organizacja szkoleń', 'post', 'Terminy, zapisy, harmonogram na torach', IG, 2, 9, 1, '#E5342B'), ('Korzenie wyścigowe', 'post', 'Dziedzictwo motorsportu, historia marki, flota z legendą', IG, 3, 5, 1, '#C08A3E'),
-     ('Racing Vibes', 'post', 'Doświadczenie wyścigowe Mariusza Miękosia, kulisy z parku maszyn', IG, 5, 6, 1, '#E0703A'), ('Teoria jazdy sportowej', 'post', 'Wiedza z programu Driver 2 Racer', IG + ['tiktok'], 1, 7, 1, '#4F8FD9'),
-     ('RTM & Events', 'post', 'Wydarzenia bieżące, wyścigi, przewodnik po torach, relacje z dni szkoleniowych', IG, 6, 5, 1, '#3FA796'), ('Testy samochodów', 'post', 'Auta sportowe na torze, parametry i wrażenia', ['instagram', 'tiktok'], 4, 6, 2, '#8D97A5'),
+     ('Racing Vibes', 'post', 'Doświadczenie wyścigowe Mariusza Miękosia, kulisy z parku maszyn', IG, 5, 6, 1, '#E0703A'), ('Teoria jazdy sportowej', 'post', 'Wiedza z programu Driver 2 Racer', IG, 1, 7, 1, '#4F8FD9'),
+     ('RTM & Events', 'post', 'Wydarzenia bieżące, wyścigi, przewodnik po torach, relacje z dni szkoleniowych', IG, 6, 5, 1, '#3FA796'), ('Testy samochodów', 'post', 'Auta sportowe na torze, parametry i wrażenia', ['instagram'], 4, 6, 2, '#8D97A5'),
      ('B2B & Eventy firmowe', 'post', 'Eventy firmowe, incentive, prezenty firmowe', ['linkedin'], 2, 4, 1, '#5B7BB8'), ('Fastline Performance Lab i Fastline Racing Club', 'post', 'Platforma w praktyce, postęp uczestników, klub', IG, 4, 7, 1, '#7E49B3'),
      ('Mailing 1: Kalendarz szkoleń', 'mailing', 'Otwarte terminy', ['mailing'], 2, 6, 1, '#CFCFCF'), ('Mailing 2: Oferty specjalne i wyjazdy', 'mailing', 'Najbliższy termin, wyprawy, programy; wysyłka do segmentów', ['mailing'], 4, 6, 1, '#CFCFCF'),
      ('Mailing 3: Wiedza, klub i okazje', 'mailing', 'Wiedza, Fastline Performance Lab, Fastline Racing Club, vouchery', ['mailing'], 7, 6, 1, '#CFCFCF')]
@@ -107,7 +107,7 @@ if not run("select 1 from public.plans where month='2027-01-01' limit 1"):
         ln = next((v for k, v in lines.items() if k == line or k == re.sub(r'^Linia \d: ', '', line)), None)
         d, m, y = r['C'].split('.'); copy = r.get('N', '')
         sub = re.search(r'TEMAT:\s*(.+)', copy); pre = re.search(r'PREHEADER:\s*(.+)', copy)
-        chans = ['mailing'] if mail else [k for k in ('instagram', 'facebook', 'linkedin', 'tiktok') if k in ch.lower()]
+        chans = ['mailing'] if mail else [k for k in ('instagram', 'facebook', 'linkedin') if k in ch.lower()]
         notes = sorted(set(re.findall(r'[^.\n;]*DO (?:POTWIERDZENIA|ZNALEZIENIA|ZROBIENIA)[^.\n;]*', ' \n'.join([r.get('I', ''), r.get('K', ''), copy]))))
         items.append({'brand_id': 'fra', 'plan_id': plan, 'line_id': ln and ln['id'], 'kind': 'mailing' if mail else 'post', 'status': 'review', 'at': f"{y}-{m}-{d} {(ln or {}).get('time_of_day') or ('10:00' if mail else '18:00')}", 'channels': chans,
             'format': 'newsletter' if mail else 'reel' if 'reel' in fmt or 'wideo' in fmt else 'carousel' if 'karuzela' in fmt else 'story' if fmt.startswith('stor') else 'post', 'title': r.get('H', ''), 'brief': r.get('I', ''), 'cta': r.get('L', ''),

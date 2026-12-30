@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useApp, useBrands, useLines } from '../lib/app.jsx'
 import { useData } from '../lib/data.js'
 import { api, run, sb } from '../lib/supabase.js'
+import { draftMark } from '../../shared/text.js'
 import { ago, CHANNELS, fDate, FORMATS, fTime, warsawParts, warsawToUtc } from '../lib/format.js'
 import { Icon } from './Icon.jsx'
 import { Act, Area, Btn, Confirm, Failed, Field, Prompt, Sheet, Skeleton, Status } from './ui.jsx'
@@ -35,22 +36,23 @@ function Post({ item, reload, onClose }) {
   const save = async (patch, ok) => { const r = await attempt(async () => { const x = await run(sb.from('items').update(patch).eq('id', item.id).select('id')); if (!x.length) throw new Error('Nie zapisano: brak uprawnień.') }, ok); if (r) { await reload(); D.reset() } return r }
   const w = warsawParts(item.scheduled_at), notes = item.confirm_notes
   const auto = v.channels.some((c) => c === 'instagram' || c === 'facebook')
-  const block = D.dirty.length ? 'Najpierw zapisz zmiany.' : !item.copy.trim() ? 'Brakuje tekstu.' : v.channels.includes('instagram') && !item.media_ids.length ? 'Instagram wymaga zdjęcia lub wideo.' : ''
+  const block = D.dirty.length ? 'Najpierw zapisz zmiany.' : !item.copy.trim() ? 'Brakuje tekstu.' : draftMark(item.copy) ? `Usuń z tekstu notatkę roboczą: „${draftMark(item.copy)}”` : v.channels.includes('instagram') && !item.media_ids.length ? 'Instagram wymaga zdjęcia lub wideo.' : ''
   return <div className="item">
     <div className="item-top"><Status value={item.status} /><span>{fDate(item.scheduled_at)}, {fTime(item.scheduled_at)}</span><span>{lines.find((l) => l.id === item.line_id)?.name}</span></div>
     {item.error && <p className="note bad"><Icon name="danger" />{item.error}</p>}
     {item.status === 'writing' && <p className="note"><span className="spin" />AI przygotowuje tekst. Pojawi się tutaj sam.</p>}
-    <Field label="Temat"><Area min={1} value={v.title} onChange={(title) => D.set({ title })} readOnly={ro} maxLength={200} /></Field>
-    {item.brief && <p className="mute">{item.brief}</p>}
-    <MediaChoice item={item} readOnly={ro} reload={reload} />
+    <section className="grp"><Field label="Temat"><Area min={1} value={v.title} onChange={(title) => D.set({ title })} readOnly={ro} maxLength={200} /></Field>
+    {item.brief && <p className="mute">{item.brief}</p>}</section>
+    <section className="grp"><h3>Zdjęcie lub wideo</h3><MediaChoice item={item} readOnly={ro} reload={reload} /></section>
+    <section className="grp"><h3>Treść</h3>
     <Field label="Tekst" hint={`${v.copy.length} znaków${v.channels.includes('instagram') && v.copy.length + v.hashtags.length > 2190 ? ', Instagram przyjmie najwyżej 2200' : ''}`}><Area min={6} value={v.copy} onChange={(copy) => D.set({ copy })} readOnly={ro} /></Field>
     <AnimatePresence>{offer && <motion.div className="offer" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}><div><h3>Propozycja AI</h3><p className="pre">{offer.copy}</p>{offer.notes.map((n) => <p key={n} className="note bad"><Icon name="danger" />{n}</p>)}
       <div className="acts"><Btn kind="main" icon="done" onClick={() => { D.set({ copy: offer.copy, hashtags: offer.hashtags || v.hashtags }); setOffer(null) }}>Użyj</Btn><Btn icon="close" onClick={() => setOffer(null)}>Odrzuć</Btn><Act icon="star" onClick={() => attempt(() => run(sb.from('lessons').insert({ brand_id: item.brand_id, scope: 'copy', rule: offer.ask })), 'AI będzie o tym pamiętać.')}>Zapamiętaj jako zasadę</Act></div></div></motion.div>}</AnimatePresence>
     {!ro && item.copy && <Prompt placeholder="Co zmienić w tekście?" ideas={['Skróć o połowę', 'Mocniejszy początek', 'Bardziej konkretnie', 'Cieplejszy ton']} disabled={D.dirty.includes('copy')} onSend={async (t) => { const r = await attempt(() => api('item.rewrite', { id: item.id, instruction: t })); if (r) setOffer({ ...r, ask: t }); return !!r }} />}
     {!ro && D.dirty.includes('copy') && <p className="hint">Zapisz zmiany, żeby AI pracowało na aktualnym tekście.</p>}
-    <div className="two"><Field label="Hashtagi"><input value={v.hashtags} onChange={(e) => D.set({ hashtags: e.target.value })} readOnly={ro} /></Field><Field label="Wezwanie do działania"><input value={v.cta} onChange={(e) => D.set({ cta: e.target.value })} readOnly={ro} /></Field></div>
-    <div className="two"><When item={item} ro={ro} save={save} /><Field label="Format"><select value={v.format} disabled={ro} onChange={(e) => D.set({ format: e.target.value })}>{['post', 'carousel', 'reel', 'story'].map((f) => <option key={f} value={f}>{FORMATS[f]}</option>)}</select></Field></div>
-    <div className="field"><span className="field-l">Kanały</span><div className="toggles">{['instagram', 'facebook', 'linkedin', 'tiktok'].map((c) => <button key={c} type="button" disabled={ro} aria-pressed={v.channels.includes(c)} className={v.channels.includes(c) ? 'on' : ''} onClick={() => D.set({ channels: v.channels.includes(c) ? v.channels.filter((x) => x !== c) : [...v.channels, c] })}><Icon name={c} />{CHANNELS[c]}</button>)}</div>{v.channels.some((c) => c === 'linkedin' || c === 'tiktok') && <span className="hint">LinkedIn i TikTok publikujesz ręcznie. Instagram i Facebook wychodzą same.</span>}</div>
+    <div className="two"><Field label="Hashtagi"><input value={v.hashtags} onChange={(e) => D.set({ hashtags: e.target.value })} readOnly={ro} /></Field><Field label="Wezwanie do działania"><input value={v.cta} onChange={(e) => D.set({ cta: e.target.value })} readOnly={ro} /></Field></div></section>
+    <section className="grp"><h3>Termin i kanały</h3><div className="two"><When item={item} ro={ro} save={save} /><Field label="Format"><select value={v.format} disabled={ro} onChange={(e) => D.set({ format: e.target.value })}>{['post', 'carousel', 'reel', 'story'].map((f) => <option key={f} value={f}>{FORMATS[f]}</option>)}</select></Field></div>
+    <div className="field"><span className="field-l">Kanały</span><div className="toggles">{['instagram', 'facebook', 'linkedin'].map((c) => <button key={c} type="button" disabled={ro} aria-pressed={v.channels.includes(c)} className={v.channels.includes(c) ? 'on' : ''} onClick={() => D.set({ channels: v.channels.includes(c) ? v.channels.filter((x) => x !== c) : [...v.channels, c] })}><Icon name={c} />{CHANNELS[c]}</button>)}</div>{v.channels.includes('linkedin') && <span className="hint">LinkedIn publikujesz ręcznie. Instagram i Facebook wychodzą same.</span>}</div></section>
     <Notes item={item} save={save} ro={ro} />
     <History item={item} ro={ro} onRestore={(s) => D.set({ copy: s.copy, hashtags: s.hashtags, cta: s.cta })} />
     <Comments id={item.id} />
@@ -61,9 +63,9 @@ function Post({ item, reload, onClose }) {
         {item.status === 'approved' && <><Confirm kind="main" icon="plane" ask="Opublikować teraz?" disabled={!auto} onClick={() => attempt(() => api('item.publish', { id: item.id }), 'Publikuję.')}>Opublikuj teraz</Confirm><Act onClick={() => save({ status: 'review' }, 'Akceptacja cofnięta.')}>Cofnij akceptację</Act></>}
         {item.status === 'failed' && <><Confirm kind="main" icon="refresh" ask="Ponowić publikację?" onClick={() => attempt(() => api('item.publish', { id: item.id }), 'Ponawiam.')}>Ponów</Confirm><Act onClick={() => save({ status: 'review', error: null })}>Wróć do edycji</Act></>}
         {['approved', 'failed'].includes(item.status) && <Act icon="cup" onClick={() => save({ status: 'published', published_at: new Date().toISOString(), error: null }, 'Oznaczono jako opublikowane.')}>Opublikowano ręcznie</Act>}
-        {item.copy && <Act icon="copy" onClick={() => attempt(() => navigator.clipboard.writeText([item.copy, item.hashtags].filter(Boolean).join('\n\n')), 'Tekst skopiowany.')}>Kopiuj</Act>}
-        {['draft', 'review'].includes(item.status) && <Act icon="magic" onClick={() => attempt(() => api('item.write', { id: item.id }), 'AI pisze od nowa.')}>{item.copy ? 'Napisz od nowa' : 'Napisz z AI'}</Act>}
-        {!locked(item) && <Confirm icon="trash" ask="Usunąć?" onClick={async () => { if (await attempt(() => run(sb.from('items').delete().eq('id', item.id)), 'Usunięto.')) onClose() }}>Usuń</Confirm>}
+        {item.copy && <Act icon="copy" className="slim" onClick={() => attempt(() => navigator.clipboard.writeText([item.copy, item.hashtags].filter(Boolean).join('\n\n')), 'Tekst skopiowany.')}>Kopiuj</Act>}
+        {['draft', 'review'].includes(item.status) && <Act icon="magic" className="slim" onClick={() => attempt(() => api('item.write', { id: item.id }), 'AI pisze od nowa.')}>{item.copy ? 'Napisz od nowa' : 'Napisz z AI'}</Act>}
+        {!locked(item) && <Confirm icon="trash" className="end" aria-label="Usuń publikację" ask="Usunąć?" onClick={async () => { if (await attempt(() => run(sb.from('items').delete().eq('id', item.id)), 'Usunięto.')) onClose() }} />}
       </motion.div>}</AnimatePresence>
       {['draft', 'review'].includes(item.status) && !D.dirty.length && (block || notes.length > 0) && <p className="hint">{block || 'Odhacz punkty do sprawdzenia, żeby zaakceptować.'}</p>}</div>}
   </div>

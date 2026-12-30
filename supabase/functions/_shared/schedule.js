@@ -90,3 +90,86 @@ export function polishDays(y) {
     { date: black, title: 'Black Friday', kind: 'occasion' }, { date: addDays(black, 3), title: 'Cyber Monday', kind: 'occasion' },
   ].sort((a, b) => a.date.localeCompare(b.date))
 }
+
+// ---- Campaigns: how often a dated product is talked about follows from its price, never from the model ----
+
+const MONTHS = ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września', 'października', 'listopada', 'grudnia']
+const gap = (a, b) => Math.round((day(b) - day(a)) / 864e5)
+export const plDate = (s) => `${+s.slice(8)} ${MONTHS[+s.slice(5, 7) - 1]}`
+export const eventDates = (e) => e.date_to && e.date_to !== e.date ? `od ${plDate(e.date)} do ${plDate(e.date_to)}` : plDate(e.date)
+
+/** "5–12 CZERWCA 2027" -> [from, to] */
+export function parseTripDates(s) {
+  const m = String(s ?? '').toLowerCase().match(/(\d{1,2})\s*[–-]\s*(\d{1,2})\s+(\p{L}+)\s+(20\d\d)/u), mo = m ? MONTHS.indexOf(m[3]) + 1 : 0
+  return mo ? [`${m[4]}-${pad(mo)}-${pad(m[1])}`, `${m[4]}-${pad(mo)}-${pad(m[2])}`] : null
+}
+
+/** Expensive trips need a longer decision, so they start ten weeks ahead. The rate only sorts products, it is never shown. */
+export const isPremium = (e) => (Number(e.price) || 0) * (e.currency === 'EUR' ? 4.3 : 1) >= 5000
+
+const DAY_ANGLES = {
+  21: ['otwarte zapisy', 'Zapowiedź terminu: dla kogo jest szkolenie, co zawiera i jak się zapisać.'],
+  14: ['jak wygląda dzień szkolenia', 'Przypomnienie terminu przez przebieg dnia: co dzieje się krok po kroku i co uczestnik z niego wynosi.'],
+}
+const TRIP_ANGLES = {
+  70: ['pierwsza zapowiedź', 'Zapowiedź wyjazdu: gdzie, kiedy i dlaczego warto zaplanować go wcześniej.'],
+  63: ['zaplanuj wyjazd', 'Zapowiedź wyjazdu z najważniejszymi faktami: termin, miejsce, pakiety.'],
+  56: ['czego uczy ten wyjazd', 'Umiejętności, które uczestnik przywozi do domu. Wiedza na pierwszym miejscu, oferta na końcu.'],
+  42: ['program dnia', 'Jak wygląda jeden dzień na miejscu, od rana do wieczora.'],
+  28: ['dla kogo i na jakim poziomie', 'Komu ten wyjazd się przyda i z jakim doświadczeniem można przyjechać.'],
+  21: ['pakiety i rezerwacja', 'Co zawierają pakiety, co jest w cenie i jak wygląda rezerwacja.'],
+  14: ['ostatni moment na decyzję', 'Przypomnienie przed startem: terminy do wyboru i sprawy praktyczne. Bez liczby wolnych miejsc.'],
+  '-7': ['relacja z miejsca', 'Relacja z trwającego wyjazdu. Kończy się informacją o terminach, które jeszcze przed nami.'],
+}
+/** Every message about an event: {key, kind, date, short, angle}. */
+export function eventTouches(e) {
+  const trip = isPremium(e), A = trip ? TRIP_ANGLES : DAY_ANGLES
+  const days = trip ? { post: [70, 56, 42, 28, 21, 14], mailing: [63, 42, 28, 14] } : { post: [21, 14], mailing: [21, 14] }
+  if (trip && e.date_to && gap(e.date, e.date_to) >= 10) days.post = [...days.post, -7]
+  return Object.entries(days).flatMap(([kind, list]) => list.map((d) => ({ key: `${kind}${-d}`, kind, date: addDays(e.date, -d), short: A[d][0], angle: A[d][1] })))
+}
+
+const text = (i) => [i.title, i.brief, i.subject].filter(Boolean).join(' ')
+/** A trip is recognised by its name, a training day by its date. */
+export const mentions = (e, i) => (e.match ? new RegExp(e.match, 'i') : new RegExp(`(?<!\\d)${plDate(e.date)}`, 'i')).test(text(i))
+const when = (i) => i.date ?? warsawParts(i.scheduled_at).date
+export const covered = (t, e, items) => items.some((i) => i.kind === t.kind && Math.abs(gap(when(i), t.date)) <= 4 && (i.event_id === e.id || mentions(e, i)))
+
+/** Hands campaign messages to the slots of a month plan: at most half of a week's slots, the rest stays for knowledge and stories. */
+export function campaignSlots(slots, events, items = []) {
+  let out = slots.map((s) => ({ ...s }))
+  const near = (kind, date, ok) => out.filter((s) => s.kind === kind && !s.event && Math.abs(gap(s.date, date)) <= 3 && ok(s)).sort((a, b) => Math.abs(gap(a.date, date)) - Math.abs(gap(b.date, date)))[0]
+  // messages prepared earlier already use up the weekly rhythm
+  for (const i of items.filter((x) => x.event_id)) { const s = near(i.kind, when(i), () => true); if (s) out = out.filter((x) => x !== s) }
+  const room = (s) => { const w = out.filter((x) => x.kind === s.kind && monday(x.date) === monday(s.date)); return w.filter((x) => x.event).length < Math.ceil(w.length / 2) }
+  // training days first: they have only two messages of each kind
+  for (const e of [...events].sort((a, b) => isPremium(a) - isPremium(b) || a.date.localeCompare(b.date))) for (const t of eventTouches(e)) {
+    if (covered(t, e, items)) continue
+    const s = near(t.kind, t.date, (x) => room(x) && (x.date < e.date || t.date > e.date))
+    if (s) { s.event = e; s.touch = t }
+  }
+  return out.map((s, i) => ({ ...s, n: i + 1 }))
+}
+
+/** Messages to write now: their date comes within `ahead` days and nobody covers them yet. */
+export function dueTouches(e, items, now, ahead = 14) {
+  const from = addDays(now, 1), to = addDays(now, ahead), done = [], make = []
+  for (const t of eventTouches(e)) {
+    if (e.prepared?.includes(t.key) || t.date < from || t.date > to) continue
+    done.push(t.key)
+    if (!covered(t, e, items)) make.push(t)
+  }
+  // a date added late: one message of each kind is still better than silence
+  const all = eventTouches(e).filter((t) => t.date < e.date)
+  if (gap(now, e.date) >= 4) for (const kind of ['post', 'mailing']) {
+    const mine = all.filter((t) => t.kind === kind), last = mine.at(-1)
+    if (last.date < from && !mine.some((t) => e.prepared?.includes(t.key)) && !items.some((i) => i.kind === kind && when(i) < e.date && (i.event_id === e.id || mentions(e, i)))) { done.push(last.key); make.push({ ...last, date: addDays(now, 2) }) }
+  }
+  return { done, make }
+}
+/** The nearest day without another message of the same kind. */
+export function freeDay(kind, date, items, min, max) {
+  const busy = new Set(items.filter((i) => i.kind === kind).map(when))
+  for (const d of [0, 1, -1, 2, -2, 3, -3]) { const x = addDays(date, d); if (x >= min && x < max && !busy.has(x)) return x }
+  return date
+}

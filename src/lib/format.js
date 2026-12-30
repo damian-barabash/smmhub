@@ -17,6 +17,6 @@ export const STATUS = {
   draft: ['Szkic', '#8b8893'], writing: ['AI pisze', '#b894db'], review: ['Do akceptacji', '#e2b04a'], approved: ['Zaakceptowane', '#7E49B3'],
   publishing: ['Publikuje się', '#b894db'], published: ['Opublikowane', '#6fbf8f'], failed: ['Wymaga uwagi', '#e5645c'],
 }
-export const CHANNELS = { instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', tiktok: 'TikTok', mailing: 'Mailing' }
+export const CHANNELS = { instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', mailing: 'Mailing' }
 export const FORMATS = { post: 'Post', carousel: 'Karuzela', reel: 'Reel', story: 'Relacja', newsletter: 'Mailing' }
 export const errText = (e) => e?.message ?? String(e)

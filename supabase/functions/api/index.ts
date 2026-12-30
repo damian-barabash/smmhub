@@ -1,6 +1,8 @@
-import { db, enqueue, kick, later, log, must, patchSetting, secret, setSecret, UserError } from "../_shared/core.ts";
+import { db, enqueue, kick, later, log, must, patchSetting, secret, setSecret, setting, UserError } from "../_shared/core.ts";
 import { aiConfig, askJson } from "../_shared/ai.ts";
-import { rewriteBlock, rewriteText, suggestMedia, syncOffer } from "../_shared/content.ts";
+import { rewriteBlock, rewriteText, suggestMedia } from "../_shared/content.ts";
+import { fitImage, hostHtml } from "../_shared/mailimg.ts";
+import { syncOffer } from "../_shared/events.ts";
 import { ensurePublic } from "../_shared/media.ts";
 import * as Drive from "../_shared/drive.ts";
 import * as Meta from "../_shared/meta.ts";
@@ -62,6 +64,11 @@ const actions: Record<string, (c: Ctx) => Promise<unknown>> = {
   },
   async "mail.block"({ p }) { return rewriteBlock(String(p.brand_id), text(p.html, 400_000, "HTML"), String(p.block), text(p.instruction, 2000, "Polecenie")); },
 
+  async "mail.host"({ p }) { return await hostHtml(text(p.html, 400_000, "HTML")); },
+  async "mail.image"({ p }) {
+    return await fitImage({ current: String(p.current ?? ""), width: Number(p.width) || undefined, height: Number(p.height) || undefined, media_id: p.media_id, source: p.source, crop: p.crop });
+  },
+
   async "media.public"({ p }) { return ensurePublic(p.id); },
   async "media.suggest"({ p }) {
     const i = editable(await item(p.id));
@@ -106,9 +113,18 @@ const actions: Record<string, (c: Ctx) => Promise<unknown>> = {
     await patchSetting("drive_status", { running: true, found: 0, error: null });
     await enqueue("drive_sync", {}, { by: me.id }); later(kick());
   },
+  /** Which account reads the Drive and which folders it can open. No secret leaves the server. */
+  async "drive.check"() {
+    const raw = await secret("GOOGLE_DRIVE"); if (!raw) return { email: null, folders: [] };
+    let email = null; try { email = JSON.parse(raw).client_email ?? null; } catch { /* reported by the folder checks */ }
+    const folders = await Promise.all((((await setting("media")).folders ?? []) as Row[]).map(async (f) => {
+      try { await Drive.fileMeta(f.id); return { id: f.id, ok: true }; } catch (e) { return { id: f.id, ok: false, error: (e as Error).message }; }
+    }));
+    return { email, folders };
+  },
   async "drive.folder"({ p }) { const f = await Drive.fileMeta(String(p.id)); return { id: f.id, name: f.name }; },
   async "media.describe"() { await enqueue("describe_media"); later(kick()); },
-  async "offer.sync"() { return syncOffer(); },
+  async "offer.sync"() { const r = await syncOffer(); if (r.prepared) later(kick()); return r; },
 
   async "meta.connect"({ me, p }) { const r = await Meta.connect(text(p.token, 1000, "Token")); await log(me.id, "settings", "Połączono konta Meta"); return r; },
   async "meta.account"({ p }) {

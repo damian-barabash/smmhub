@@ -17,6 +17,7 @@ import danger from '~icons/solar/danger-triangle-line-duotone'
 import trash from '~icons/solar/trash-bin-minimalistic-line-duotone'
 import pen from '~icons/solar/pen-new-square-line-duotone'
 import copy from '~icons/solar/copy-line-duotone'
+import crop from '~icons/solar/crop-minimalistic-line-duotone'
 import download from '~icons/solar/download-minimalistic-line-duotone'
 import upload from '~icons/solar/upload-minimalistic-line-duotone'
 import refresh from '~icons/solar/refresh-line-duotone'
@@ -48,12 +49,11 @@ import cup from '~icons/solar/cup-star-line-duotone'
 import instagram from '~icons/ri/instagram-line'
 import facebook from '~icons/ri/facebook-circle-line'
 import linkedin from '~icons/ri/linkedin-box-line'
-import tiktok from '~icons/ri/tiktok-line'
 import openai from '~icons/ri/openai-line'
 import drive from '~icons/ri/drive-line'
 import meta from '~icons/ri/meta-line'
 
-const SET = { home, calendar, letter, mailing: letter, layout, gallery, book, settings, bell, magic, wand, logout, add, done, close, danger, trash, pen, copy, download, upload, refresh, left, right, up, down, shield, folder, play, eye, eyeOff, history, chat, search, star, like, dislike, link, clock, plane, users, user, phone, monitor, undo, menu, cup, instagram, facebook, linkedin, tiktok, openai, drive, meta }
+const SET = { home, calendar, letter, mailing: letter, layout, gallery, book, settings, bell, magic, wand, logout, add, done, close, danger, trash, pen, copy, download, upload, refresh, left, right, up, down, shield, folder, play, eye, eyeOff, crop, history, chat, search, star, like, dislike, link, clock, plane, users, user, phone, monitor, undo, menu, cup, instagram, facebook, linkedin, openai, drive, meta }
 export function Icon({ name, size = 20, className = '' }) {
   const C = SET[name]
   return C ? <C width={size} height={size} className={`ic ${className}`} aria-hidden="true" /> : null

@@ -1,8 +1,9 @@
 import { noDash } from "./text.js";
-import { db, enqueue, must, setting, UserError } from "./core.ts";
+import { db, enqueue, must, setting, UserError, pool } from "./core.ts";
 import { askJson } from "./ai.ts";
+import { described, fitImage, hostHtml } from "./mailimg.ts";
 import * as Mail from "./mailhtml.js";
-import { addDays, iso, planSlots, polishDays, warsawParts, warsawToUtc, weekday } from "./schedule.js";
+import { addDays, campaignSlots, eventDates, iso, planSlots, polishDays, warsawParts, warsawToUtc, weekday } from "./schedule.js";
 
 // deno-lint-ignore no-explicit-any
 type Row = Record<string, any>;
@@ -74,11 +75,15 @@ export async function buildPlan(plan_id: string) {
   await db.from("plans").update({ status: "planning", error: null }).eq("id", plan_id);
   const today = warsawParts(new Date().toISOString()).date;
   const lines = must(await db.from("content_lines").select("*").eq("brand_id", plan.brand_id).eq("active", true).order("position")) as Row[];
-  const slots = planSlots({ month: plan.month, lines, postsPerWeek: plan.posts_per_week, mailingsPerWeek: plan.mailings_per_week, from: today > plan.month ? addDays(today, 1) : undefined }) as Row[];
+  let slots = planSlots({ month: plan.month, lines, postsPerWeek: plan.posts_per_week, mailingsPerWeek: plan.mailings_per_week, from: today > plan.month ? addDays(today, 1) : undefined }) as Row[];
   if (!slots.length) throw new UserError("W tym miesiącu nie ma już wolnych terminów.");
   const end = iso(new Date(Date.UTC(+plan.month.slice(0, 4), +plan.month.slice(5, 7), 0)));
   const far = addDays(end, 45);
   const own = must(await db.from("calendar_events").select("*").eq("use_in_ai", true).lte("date", far).or(`date.gte.${plan.month},date_to.gte.${plan.month}`).order("date")) as Row[];
+  // the price of a product decides how many slots it gets; the model only writes them
+  const near = must(await db.from("items").select("kind,title,brief,subject,scheduled_at,event_id,plan_id").eq("brand_id", plan.brand_id).gte("scheduled_at", addDays(plan.month, -5)).lte("scheduled_at", addDays(end, 5))) as Row[];
+  const { data: sold } = await db.from("calendar_events").select("*").eq("brand_id", plan.brand_id).eq("kind", "offer").eq("use_in_ai", true).gte("date", addDays(plan.month, -20)).lte("date", addDays(end, 75));
+  slots = campaignSlots(slots, sold ?? [], near.filter((i) => i.plan_id !== plan_id)) as Row[];
   const y = +plan.month.slice(0, 4);
   const events: Row[] = [...own.filter((e) => !e.brand_id || e.brand_id === plan.brand_id), ...[...polishDays(y), ...polishDays(y + 1)].filter((e) => e.date >= plan.month && e.date <= addDays(end, 14))]
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -94,7 +99,9 @@ ${events.map((e) => `${e.date}${e.date_to ? " do " + e.date_to : ""}: ${e.title}
 Ostatnie tematy, których nie powtarzasz: ${(before ?? []).map((b) => b.title).join("; ") || "brak"}
 
 Sloty:
-${slots.map((s) => `${s.n}. ${s.date} ${DAYS[weekday(s.date)]} | ${s.kind === "post" ? "POST" : "MAILING"} | ${s.line.name || "temat dowolny"}${s.line.description ? `: ${s.line.description}` : ""}${s.line.channels?.length ? ` | kanały: ${s.line.channels.join(", ")}` : ""}`).join("\n")}
+${slots.map((s) => `${s.n}. ${s.date} ${DAYS[weekday(s.date)]} | ${s.kind === "post" ? "POST" : "MAILING"} | ${s.line.name || "temat dowolny"}${s.line.description ? `: ${s.line.description}` : ""}${s.line.channels?.length ? ` | kanały: ${s.line.channels.join(", ")}` : ""}${s.event ? ` | KAMPANIA: ${s.event.title}, ${eventDates(s.event)}. ${s.touch.angle}` : ""}`).join("\n")}
+
+Uwaga odbiorcy: slot z oznaczeniem KAMPANIA promuje dokładnie wskazany produkt i termin, ujęty przez linię tego slotu. Liczbę takich slotów ustalono według ceny produktu, więc w pozostałych slotach te produkty nie są tematem. Poza kampaniami pozostałe płatne produkty (Driver 2 Racer, vouchery, race taxi, oferta dla firm) dostają łącznie najwyżej co trzeci slot, droższe częściej niż tańsze, każdy najwyżej raz na dwa tygodnie. Reszta to wiedza, ludzie, auta i kulisy bez sprzedaży.
 
 Zasady planu: tematy różne, konkretne i oparte na faktach. Promocja terminu wychodzi przed terminem, nie po nim. Święto wykorzystujesz tylko wtedy, gdy naturalnie łączy się z marką. Mailing i posty jednego tygodnia grają do jednego tematu.
 Zwróć JSON: {"theme":"myśl przewodnia miesiąca, jedno zdanie","items":[{"n":1,"title":"temat, do 80 znaków","brief":"przekaz: co i po co, 1 do 3 zdań","format":"post|carousel|reel|story dla postów, newsletter dla mailingów","cta":"wezwanie do działania","visual_brief":"co ma być na zdjęciu lub wideo","segment":"dla mailingu: do kogo, inaczej pusty"}]}. Dokładnie ${slots.length} pozycji.`, { maxTokens: 16000, timeout: 135_000 });
@@ -105,7 +112,7 @@ Zwróć JSON: {"theme":"myśl przewodnia miesiąca, jedno zdanie","items":[{"n":
     const i = (byN.get(s.n) ?? {}) as Row;
     const format = ["post", "carousel", "reel", "story"].includes(i.format) ? i.format : "post";
     return {
-      brand_id: plan.brand_id, plan_id, line_id: s.line.id, kind: s.kind, status: "writing", scheduled_at: warsawToUtc(s.date, s.time),
+      brand_id: plan.brand_id, plan_id, event_id: s.event?.id ?? null, line_id: s.line.id, kind: s.kind, status: "writing", scheduled_at: warsawToUtc(s.date, s.time),
       channels: s.kind === "mailing" ? ["mailing"] : s.line.channels?.length ? s.line.channels : ["instagram", "facebook"],
       format: s.kind === "mailing" ? "newsletter" : format, title: tidy(i.title).slice(0, 160) || s.line.name || "Temat do ustalenia", brief: tidy(i.brief), cta: tidy(i.cta),
       visual_brief: tidy(i.visual_brief), segment: s.kind === "mailing" ? tidy(i.segment) : "", template_id: s.kind === "mailing" ? template_id : null, created_by: plan.created_by,
@@ -137,10 +144,13 @@ async function candidates(item: Row): Promise<Row[]> {
   }).sort((a, b) => b.s - a.s).slice(0, 24);
 }
 
-export async function suggestMedia(item: Row, extra = ""): Promise<string[]> {
-  const c = await candidates(item);
+/** For a mail (strict): only pictures the model has seen, and none at all when nothing fits. */
+export async function suggestMedia(item: Row, extra = "", strict = false): Promise<string[]> {
+  const { data: no } = await db.from("media_feedback").select("media_id").eq("item_id", item.id).eq("verdict", -1);
+  const refused = new Set((no ?? []).map((x) => x.media_id));
+  const c = (await candidates(item)).filter((m) => !refused.has(m.id) && (!strict || (m.kind === "image" && m.quality)));
   if (!c.length) return [];
-  if (c.length <= 3) return c.map((x) => x.id);
+  if (c.length <= 3 && !strict) return c.map((x) => x.id);
   const { data: fb } = await db.from("media_feedback").select("verdict,reason,media_assets(description)").neq("reason", "").order("id", { ascending: false }).limit(30);
   const { data: rules } = await db.from("lessons").select("rule").eq("scope", "photo").eq("active", true);
   const out = await askJson("edit", "Dobierasz zdjęcia i wideo do publikacji marki motoryzacyjnej. Odpowiadasz wyłącznie obiektem JSON.",
@@ -148,9 +158,21 @@ export async function suggestMedia(item: Row, extra = ""): Promise<string[]> {
 Zasady zespołu: ${(rules ?? []).map((r) => r.rule).join("; ") || "brak"}
 Wcześniejsze oceny: ${(fb ?? []).map((f: Row) => `${f.verdict > 0 ? "dobre" : "złe"}: ${f.media_assets?.description?.slice(0, 80)} (${f.reason})`).join("; ") || "brak"}
 Kandydaci:\n${c.map((m, i) => `${i + 1}. [${m.kind}] ${m.description.slice(0, 220)} (jakość ${m.quality ?? "?"})`).join("\n")}
-Wybierz 4 różniące się od siebie propozycje, od najlepszej. JSON: {"pick":[numery]}`, { maxTokens: 2000, timeout: 60_000 });
+Wybierz 4 różniące się od siebie propozycje, od najlepszej.${strict ? " Gdy żadne nie pokazuje tego, o co chodzi, zwróć pustą listę." : ""} JSON: {"pick":[numery]}`, { maxTokens: 2000, timeout: 60_000 });
   const ids = (out.pick ?? []).map((n: number) => c[Number(n) - 1]?.id).filter(Boolean);
-  return [...new Set<string>(ids.length ? ids : c.map((x) => x.id))].slice(0, 4);
+  return [...new Set<string>(ids.length || strict ? ids : c.map((x) => x.id))].slice(0, 4);
+}
+
+/** New photos in the library: propose again for posts of the next 60 days that nobody has illustrated yet. */
+export async function suggestAll() {
+  const now = new Date(), end = new Date(now.getTime() + 60 * 864e5);
+  const items = must(await db.from("items").select("*").eq("kind", "post").in("status", ["draft", "review"]).eq("media_ids", "{}").gte("scheduled_at", now.toISOString()).lt("scheduled_at", end.toISOString()).order("scheduled_at").limit(60)) as Row[];
+  const stop = Date.now() + 100_000;
+  await pool(items, 5, async (it) => {
+    if (Date.now() > stop) return;
+    const ids = await suggestMedia(it).catch((e) => { console.error("suggest", it.id, e); return []; });
+    if (ids.length) await db.from("items").update({ media_options: ids }).eq("id", it.id).eq("media_ids", "{}");
+  });
 }
 
 async function snapshot(item: Row, reason: string, by: string | null) {
@@ -213,7 +235,7 @@ async function writeMailing(item: Row, note: string, by: string | null) {
   if (!tpl) throw new UserError("Brak szablonu mailingu. Dodaj go w zakładce Szablony.");
   const { system, facts } = await brandContext(item.brand_id, ["mailing", "copy"]);
   const { blocks } = Mail.parseMail(tpl) as { blocks: Row[] };
-  const spec = blocks.filter((b) => b.slots.length).map((b) => `[${b.id}]\n` + b.slots.map((s: Row) => `  ${s.id} (${s.type}): ${s.value.replace(/\s+/g, " ")}`).join("\n")).join("\n");
+  const spec = blocks.filter((b) => b.slots.length).map((b) => `[${b.id}]\n` + b.slots.map((s: Row) => `  ${s.id} (${s.type}${s.type === "image" ? `, szerokość ${s.width ?? "?"} px, przedstawia: ${s.alt || "bez opisu"}` : ""}): ${s.value.replace(/\s+/g, " ")}`).join("\n")).join("\n");
   const out = await askJson("write", system, `Napisz mailing, wypełniając szablon HTML. Szablon ma bloki [bN], a w nich pola. Poniżej treść z poprzedniej kampanii: zastąp ją nową, zachowując rolę każdego pola i podobną długość.
 ${head(item, item.content_lines)}
 Odbiorcy: ${item.segment || "cała baza"}${note}
@@ -221,10 +243,10 @@ Odbiorcy: ${item.segment || "cała baza"}${note}
 SZABLON:
 ${spec}
 
-Zasady: zwracasz tylko pola, które zmieniasz. W polach text wolno używać <strong>, <br/>, <span style>, tak jak w oryginale. Pola link: tylko adresy, które występują w szablonie albo w dokumencie oferty. Pól image nie zmieniasz. Bloki, które nie pasują do tematu (np. data, miejsce, cena, gdy mail nie dotyczy terminu), wpisujesz do remove. Żaden tekst z poprzedniej kampanii, który nie dotyczy nowego tematu, nie może zostać. Nie zostawiasz też dawnych dat.
+Zasady: zwracasz tylko pola, które zmieniasz. W polach text wolno używać <strong>, <br/>, <span style>, tak jak w oryginale. Pola link: tylko adresy, które występują w szablonie albo w dokumencie oferty. Adresów w polach image nie zmieniasz. Gdy zdjęcie szersze niż 150 px nie pasuje do nowego tematu, a jego blok zostaje, wpisz do images opis zdjęcia, które powinno tam być. Logo i ikony zostają. Bloki, które nie pasują do tematu (np. data, miejsce, cena, gdy mail nie dotyczy terminu), wpisujesz do remove. Żaden tekst z poprzedniej kampanii, który nie dotyczy nowego tematu, nie może zostać. Nie zostawiasz też dawnych dat.
 Tekst na przycisku ma najwyżej 28 znaków, bo się nie zawija i rozpycha maila.
 ${NOTES}
-JSON: {"subject":"temat do 60 znaków","preheader":"do 100 znaków","segment":"do kogo wysłać","slots":{"b2.1":"…"},"remove":["b20"],"confirm_notes":["co człowiek musi sprawdzić"]}`, { maxTokens: 24000, timeout: 135_000 });
+JSON: {"subject":"temat do 60 znaków","preheader":"do 100 znaków","segment":"do kogo wysłać","slots":{"b2.1":"…"},"remove":["b20"],"images":{"b1.1":"co ma być na zdjęciu"},"confirm_notes":["co człowiek musi sprawdzić"]}`, { maxTokens: 18000, timeout: 135_000 });
   const subject = tidy(out.subject), preheader = tidy(out.preheader);
   const slots: Record<string, string> = {};
   const urls = new Set(blocks.flatMap((b) => b.slots.filter((s: Row) => s.type === "link").map((s: Row) => s.value)));
@@ -235,8 +257,22 @@ JSON: {"subject":"temat do 60 znaków","preheader":"do 100 znaków","segment":"d
     if (s.type === "link" && !urls.has(v) && !facts.includes(v.split("?")[0]) && !phoneKnown(v, facts)) { notes.push(`Pominięto nieznany adres: ${v}`); continue; }
     slots[k] = s.type === "text" ? tidy(v) : v;
   }
+  const gone = new Set<string>((out.remove ?? []).map(String));
+  const used = new Set<string>();
+  for (const [id, want] of Object.entries(out.images ?? {}).slice(0, 3)) {
+    const place = (Mail.imagesOf(tpl) as Row[]).find((x) => x.id === id), wish = tidy(want).slice(0, 300);
+    if (!place || (place.width ?? 600) < 150 || !wish || gone.has(id.split(".")[0])) continue;
+    try {
+      const best = (await suggestMedia({ ...item, visual_brief: wish }, "To zdjęcie do mailingu, w poziomym kadrze.", true)).find((x) => !used.has(x));
+      if (!best) throw new Error("brak");
+      used.add(best);
+      const [m] = await described([best]), pic = await fitImage({ current: place.src, width: place.width, height: place.height, media_id: best });
+      tpl = Mail.setImage(tpl, id, { src: pic.url, alt: tidy(m.description).slice(0, 120) });
+    } catch (e) { console.error("mail image", (e as Error).message); notes.push(`Zdjęcie w bloku ${id.slice(1).split(".")[0]} jest z szablonu i nie pasuje do tematu. Wybierz inne, propozycja: ${wish}`); }
+  }
   if (!subject || !Object.keys(slots).length) throw new Error("Model nie wypełnił szablonu");
-  const html = Mail.applySlots(tpl, { ...slots, pre: preheader }, { remove: list(out.remove) as never[], subject } as never);
+  const hosted = await hostHtml(Mail.applySlots(tpl, { ...slots, pre: preheader }, { remove: [...gone] as never[], subject } as never)), html = hosted.html;
+  notes.push(...hosted.failed.map((f) => `Obraz spoza smmhub, nie udało się go skopiować: ${f}`));
   await snapshot(item, note ? "Nowa wersja AI z uwagami" : "Nowa wersja AI", by);
   must(await db.from("items").update({
     subject, preheader, segment: tidy(out.segment) || item.segment, html, confirm_notes: [...notes, ...await audit(Mail.plainText(html), facts)], status: "review", error: null,
@@ -271,21 +307,3 @@ BLOK:\n${current}\n\nPOLECENIE: ${instruction}${problem}\n\nJSON: {"html":"<tr>�
 }
 
 /** Live offer: prices, fleet and dates from the public site. */
-export async function syncOffer() {
-  const brands = must(await db.from("brands").select("*").neq("offer_url", "")) as Row[];
-  let events = 0;
-  for (const b of brands) {
-    const r = await fetch(b.offer_url, { signal: AbortSignal.timeout(20_000) });
-    if (!r.ok) throw new Error(`Oferta ${b.offer_url}: ${r.status}`);
-    const text = await r.text();
-    if (text.length < 500 || /^\s*</.test(text)) throw new Error("Strona oferty zwróciła nieoczekiwaną treść");
-    must(await db.from("knowledge_docs").upsert({ brand_id: b.id, title: `Aktualna oferta ze strony ${b.name}`, kind: "offer", priority: 5, always_include: true, content: text, source: b.offer_url }, { onConflict: "source" }).select("id"));
-    const today = warsawParts(new Date().toISOString()).date;
-    const rows = [...text.matchAll(/^- (20\d\d-\d\d-\d\d)\s+([\d:–-]+)?\s*—\s*(.+)$/gm)].filter((m) => m[1] >= today)
-      .map((m) => ({ brand_id: b.id, date: m[1], title: m[3].split(/,\s/)[0].trim().slice(0, 120), note: [m[2], m[3].split(/,\s/).slice(1).join(", ").trim()].filter(Boolean).join(", "), kind: "offer" }));
-    must(await db.from("calendar_events").delete().eq("brand_id", b.id).eq("kind", "offer").gte("date", today).select("id"));
-    if (rows.length) must(await db.from("calendar_events").upsert(rows, { onConflict: "date,title" }).select("id"));
-    events += rows.length;
-  }
-  return { events };
-}

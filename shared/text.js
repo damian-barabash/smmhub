@@ -7,3 +7,6 @@ export const noDash = (t) => String(t ?? '').replace(DASH, '–')
   .replace(/(^[ \t]*|\n[ \t]*|>)[–—―][ \u00a0]*/g, '$1- ')
   .replace(/([^\s,;:])[ \u00a0]+[–—―][ \u00a0]+/g, '$1, ')
   .replace(/[–—―]/g, '-')
+
+/** Working notes left inside a caption: they would be published word for word. Returns the first one found. */
+export const draftMark = (t) => String(t ?? '').match(/^(?:SCENARIUSZ|UWAGA|GRAFIKA|STORIES|HOOK|Hook|Slajd \d+|Tekst posta|Napis końcowy)[^:\n]{0,30}:[^\n]{0,30}|\[[^\]\n]*(?:DO |LICZBA|ZAKRĘT)[^\]\n]*\]/m)?.[0] ?? ''

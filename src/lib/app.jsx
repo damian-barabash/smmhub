@@ -47,7 +47,7 @@ export function AppProvider({ children }) {
   return <Ctx.Provider value={value}>
     {children}
     <div className="toasts" role="status" aria-live="polite">
-      <AnimatePresence>{toasts.map((t) => <motion.div key={t.id} layout className={`toast ${t.kind}`} initial={{ opacity: 0, y: 24, scale: 0.94 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, x: 40 }} transition={{ type: 'spring', stiffness: 420, damping: 32 }}>
+      <AnimatePresence>{toasts.map((t) => <motion.div key={t.id} layout className={`toast ${t.kind}`} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6, transition: { duration: 0.15 } }}>
         <Icon name={t.kind === 'error' ? 'danger' : 'done'} />{t.text}</motion.div>)}</AnimatePresence>
     </div>
   </Ctx.Provider>

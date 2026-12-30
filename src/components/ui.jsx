@@ -2,25 +2,31 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Icon } from './Icon.jsx'
+import { Marker } from './Marker.jsx'
 import { STATUS } from '../lib/format.js'
 
-export const spring = { type: 'spring', stiffness: 380, damping: 34 }
-export const pop = { initial: { opacity: 0, y: 14 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: -8 }, transition: { duration: 0.32, ease: [0.16, 1, 0.3, 1] } }
+// One motion language: things arrive in about a quarter of a second, leave faster, never overshoot.
+export const ease = [0.22, 1, 0.36, 1]
+export const calm = { duration: 0.26, ease }
+export const spring = { type: 'spring', duration: 0.36, bounce: 0 } // things that travel: menu marker, tabs, switches
+export const pop = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0 }, transition: calm }
 
 export function Btn({ kind = 'ghost', icon, busy, children, className = '', type = 'button', ...p }) {
   return <button type={type} className={`btn ${kind} ${children ? '' : 'only'} ${className}`} disabled={busy || p.disabled} {...p}>
-    <AnimatePresence mode="popLayout" initial={false}>
-      {busy ? <motion.span key="b" className="spin" initial={{ opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.4 }} />
-        : icon && <motion.span key={icon} className="btn-ic" initial={{ opacity: 0, scale: 0.4, rotate: -40 }} animate={{ opacity: 1, scale: 1, rotate: 0 }} exit={{ opacity: 0, scale: 0.4 }}><Icon name={icon} size={19} /></motion.span>}
-    </AnimatePresence>
+    {(icon || busy) && <span className="btn-ic"><AnimatePresence initial={false}>
+      {busy ? <motion.span key="b" className="spin" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }} />
+        : <motion.span key={icon} initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}><Icon name={icon} size={19} /></motion.span>}
+    </AnimatePresence></span>}
     {children && <span>{children}</span>}
   </button>
 }
 /** Button that shows progress while its async handler runs. */
 export function Act({ onClick, ...p }) {
-  const [busy, set] = useState(false), live = useRef(true)
+  const [busy, set] = useState(false), [slow, setSlow] = useState(false), live = useRef(true)
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
-  return <Btn {...p} busy={busy || p.busy} onClick={async (e) => { set(true); try { await onClick(e) } finally { if (live.current) set(false) } }} />
+  // a quick action finishes before the spinner would only flicker
+  useEffect(() => { if (!busy) return setSlow(false); const t = setTimeout(() => setSlow(true), 160); return () => clearTimeout(t) }, [busy])
+  return <Btn {...p} busy={slow || p.busy} onClick={async (e) => { if (busy) return; set(true); try { await onClick(e) } finally { if (live.current) set(false) } }} />
 }
 /** Asks in place: the first press arms the button, the second one runs it. */
 export function Confirm({ children, ask = 'Na pewno?', onClick, ...p }) {
@@ -37,22 +43,21 @@ export function Area({ value, onChange, min = 3, ...p }) {
   return <textarea ref={ref} rows={min} value={value} onChange={(e) => onChange(e.target.value)} {...p} />
 }
 export function Tabs({ value, onChange, items, label }) {
-  const id = useId()
-  return <div className="tabs" role="tablist" aria-label={label}>{items.map(([k, t, n]) => <button key={k} role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>
-    {value === k && <motion.i layoutId={id} className="tab-bg" transition={spring} />}<span>{t}</span>{n > 0 && <b>{n}</b>}</button>)}</div>
+  return <div className="tabs" role="tablist" aria-label={label}><Marker at={value} find="[aria-selected=true]" className="tab-bg" />{items.map(([k, t, n]) => <button key={k} role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>
+    <span>{t}</span>{n > 0 && <b>{n}</b>}</button>)}</div>
 }
 export function Switch({ checked, onChange, label, disabled }) {
-  return <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} className={`switch ${checked ? 'on' : ''}`} onClick={() => onChange(!checked)}><motion.i layout transition={spring} /></button>
+  return <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} className={`switch ${checked ? 'on' : ''}`} onClick={() => onChange(!checked)}><i /></button>
 }
 export function Stepper({ value, onChange, min = 0, max = 14, label, disabled }) {
   return <div className="stepper" role="group" aria-label={label}>
     <button type="button" aria-label="Mniej" disabled={disabled || value <= min} onClick={() => onChange(value - 1)}>−</button>
-    <span><AnimatePresence mode="popLayout" initial={false}><motion.b key={value} initial={{ y: 14, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -14, opacity: 0 }}>{value}</motion.b></AnimatePresence></span>
+    <span><AnimatePresence mode="popLayout" initial={false}><motion.b key={value} initial={{ y: 8, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -8, opacity: 0 }} transition={{ duration: 0.16 }}>{value}</motion.b></AnimatePresence></span>
     <button type="button" aria-label="Więcej" disabled={disabled || value >= max} onClick={() => onChange(value + 1)}>+</button></div>
 }
 export function Status({ value }) {
   const [t, c] = STATUS[value] ?? STATUS.draft
-  return <motion.span layout="position" key={value} className={`status ${value}`} style={{ '--c': c }} initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }}><i />{t}</motion.span>
+  return <motion.span key={value} className={`status ${value}`} style={{ '--c': c }} initial={{ opacity: 0 }} animate={{ opacity: 1 }}><i />{t}</motion.span>
 }
 export const Skeleton = ({ h = 80, n = 1 }) => Array.from({ length: n }, (_, i) => <div key={i} className="skel" style={{ height: h }} />)
 export function Empty({ icon = 'star', title, children }) {
@@ -85,9 +90,9 @@ function Panel({ onClose, title, children, side, wide, foot }) {
     return () => { document.removeEventListener('keydown', key); if (document.querySelectorAll('.sheet').length <= 1) document.body.classList.remove('locked'); back?.focus?.() }
   }, [])
   const phone = window.innerWidth < 760
-  const from = phone ? { y: '100%' } : side ? { x: '100%' } : { opacity: 0, scale: 0.94, y: 20 }
+  const from = phone ? { y: '100%' } : side ? { x: '100%' } : { opacity: 0, scale: 0.98, y: 10 }
   return <motion.div className={`veil ${side ? 'side' : ''}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.22 }} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-    <motion.section ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={id} className={`sheet ${side ? 'side' : ''} ${wide ? 'wide' : ''}`} initial={from} animate={{ x: 0, y: 0, opacity: 1, scale: 1 }} exit={from} transition={{ type: 'spring', stiffness: 330, damping: 36 }}>
+    <motion.section ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={id} className={`sheet ${side ? 'side' : ''} ${wide ? 'wide' : ''}`} initial={from} animate={{ x: 0, y: 0, opacity: 1, scale: 1 }} exit={{ ...from, transition: { duration: 0.2, ease: [0.4, 0, 1, 1] } }} transition={{ duration: phone || side ? 0.36 : 0.24, ease: [0.32, 0.72, 0, 1] }}>
       <header><h2 id={id}>{title}</h2><Btn icon="close" aria-label="Zamknij" onClick={onClose} /></header>
       <div className="sheet-b">{children}</div>{foot && <footer>{foot}</footer>}
     </motion.section></motion.div>

@@ -1,6 +1,8 @@
 import { db, enqueue, kick, later, must, patchSetting, pool, secret, UserError } from "../_shared/core.ts";
-import { buildPlan, closePlan, syncOffer, writeItem } from "../_shared/content.ts";
+import { buildPlan, closePlan, suggestAll, writeItem } from "../_shared/content.ts";
+import { syncOffer } from "../_shared/events.ts";
 import { describeMedia, driveSync, ensurePublic, generateImage } from "../_shared/media.ts";
+import { draftMark } from "../_shared/text.js";
 import * as Meta from "../_shared/meta.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -10,6 +12,8 @@ export async function publishItem(item: Row) {
   const result = { ...item.publish_result };
   const errors: string[] = [];
   try {
+    const mark = draftMark(item.copy);
+    if (mark) throw new UserError(`W tekście została notatka robocza: „${mark}”. Usuń ją i zaakceptuj ponownie.`);
     const accounts = must(await db.from("channel_accounts").select("*").eq("brand_id", item.brand_id).eq("enabled", true)) as Row[];
     const media = [];
     for (const id of item.media_ids) media.push(await ensurePublic(id));
@@ -39,7 +43,8 @@ async function run(job: Row) {
     case "build_plan": return buildPlan(p.plan_id);
     case "write_item": return writeItem(p.item_id, p.instruction ?? "", job.created_by);
     case "drive_sync": return driveSync(p);
-    case "describe_media": return describeMedia();
+    case "describe_media": return describeMedia(p);
+    case "suggest_media": return suggestAll();
     case "image": return generateImage(p, job.created_by);
     case "offer_sync": return syncOffer();
     default: throw new Error(`Nieznane zadanie: ${job.kind}`);
