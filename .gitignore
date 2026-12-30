@@ -1,0 +1,9 @@
+node_modules
+dist
+.DS_Store
+._*
+.env*
+supabase/.temp
+supabase/.branches
+.secrets
+qc
